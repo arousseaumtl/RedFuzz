@@ -91,6 +91,18 @@ maximum and `method` the winner (`DHash` > `AHash` > `Phash` on ties).
 `image_auto_ratio` returns just the winning score. Use it when you don't know
 which hash suits the pair; use the single-hash functions when you do.
 
+## Alternatives
+
+- [`pkg/fuzzy`](https://github.com/anomalyco/blood/tree/main/blood/pkg/fuzzy)
+  (upstream) — Smith–Waterman subsequence matching for pickers: `rank_lines`,
+  anchors, query terms. Different problem from `redfuzz`'s ratios; use it when
+  you need highlight positions and `fzf`-style ranking.
+- Python's [`fuzzywuzzy`](https://github.com/seatgeek/thefuzz) — the original
+  `ratio` / `partial_ratio` / `token_sort_ratio` / `token_set_ratio` /
+  `extract` semantics, and the oracle these scores are tested against.
+- `imagehash` (Python) — dHash / aHash / pHash reference implementations; the
+  hashes here follow the same definitions (9×8, 8×8, 32×32 DCT → 8×8).
+
 ## Run
 
 ```sh

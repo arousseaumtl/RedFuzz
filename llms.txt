@@ -79,6 +79,14 @@ All take encoded bytes (`[u8]`), decode via `image.decode`, resample with
   ties keep input order; query decoded once; an undecodable choice fails all.
 - `image_extract_one(query: [u8], choices: [[u8]]) -> Option<Scored> fails { image.Error }`.
 - `luminance(r: u8, g: u8, b: u8) -> u32` — Rec. 601 integer luminance.
+- `phash(bytes: [u8]) -> u64 fails { image.Error }` — 64-bit perceptual hash:
+  32×32 luminance, separable DCT-II, top-left 8×8 low-frequency coefficients,
+  bit `v*8 + u` set when the coefficient exceeds their median (DC included).
+  Survives blur, sharpening, and compression better than `dhash`.
+- `phash_ratio(a: [u8], b: [u8]) -> u64 fails { image.Error }` — `0..=100`,
+  `100 * (64 - hamming(phash(a), phash(b))) / 64`.
+- `phash_distance(a: [u8], b: [u8]) -> u64 fails { image.Error }` — Hamming
+  distance of the two `phash`es, `0..=64`.
 - `ppm_gray(w: u32, h: u32, shade: |u64, u64, u32, u32| -> u64) -> Vec<u8>` —
   build a P6 fixture where each pixel's gray value is `shade(x, y, w, h)`
   clamped to `0..=255`.
@@ -125,7 +133,7 @@ Reproduce with `sh bench/run_bench.sh` (writes `bench/results.txt`).
 
 ## Tests and verification
 
-- `blood test` — 24 tests: 17 unit tests (12 string + 5 image) + 7 `std.Tape`
+- `blood test` — 26 tests: 19 unit tests (12 string + 7 image) + 7 `std.Tape`
   property tests (bounds, identity, triangle inequality, argmax, descending).
 - `blood test --fuzz 500 -k 'fuzz:'` — deeper property search (VM, shrinking).
 - `blood check`, `blood lint` (0 findings), `blood build -o ./redfuzz`.

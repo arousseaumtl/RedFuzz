@@ -120,6 +120,94 @@ pub fn image_extract_one(query: [u8], choices: [[u8]]) -> Option<Scored> fails {
     if hits.len() == 0u64 { .None } else { .Some(hits[0]) }
 }
 
+/// Cosine table for the 32-point DCT: `cos_table[u * 32 + k]` is
+/// `cos((2k + 1) * u * pi / 64)`, for `u, k` in `0..32`.
+priv fn cos_table() -> Vec<f64> {
+    let table: Vec<f64> = Vec.with_capacity<f64>(1024u64)
+    for u in 0..32u64 {
+        for k in 0..32u64 {
+            table.push(std.f64.cos((2.0f64 * k.to_f64() + 1.0f64) * u.to_f64() * 3.141592653589793f64 / 64.0f64))
+        }
+    }
+    table
+}
+
+/// Separable 32×32 DCT-II over a row-major `f64` luminance grid: first over each
+/// row (index `x`), then over each column (index `y`). Returns the transform in
+/// the same row-major layout, frequency `u` along `x`, `v` along `y`.
+priv fn dct32(grid: Vec<f64>) -> Vec<f64> {
+    let table: Vec<f64> = cos_table()
+    let rows: Vec<f64> = Vec.with_capacity<f64>(1024u64)
+    for y in 0..32u64 {
+        for u in 0..32u64 {
+            let sum: f64 = 0.0f64
+            for x in 0..32u64 {
+                sum += grid[y * 32u64 + x] * table[u * 32u64 + x]
+            }
+            rows.push(sum)
+        }
+    }
+    let out: Vec<f64> = Vec.with_capacity<f64>(1024u64)
+    for u in 0..32u64 {
+        for v in 0..32u64 {
+            let sum: f64 = 0.0f64
+            for y in 0..32u64 {
+                sum += rows[y * 32u64 + u] * table[v * 32u64 + y]
+            }
+            out.push(sum)
+        }
+    }
+    out
+}
+
+/// 64-bit perceptual hash of `bytes` (the classic pHash): downsample to 32×32
+/// luminance, DCT-II, keep the top-left 8×8 low-frequency coefficients, and set
+/// bit `v * 8 + u` when the coefficient at `(u, v)` exceeds their median.
+/// Robust to blur, sharpening, compression, and slight rotation; the DC
+/// coefficient is included in both the median and the hash.
+pub fn phash(bytes: [u8]) -> u64 fails { image.Error } {
+    let src: image.Image = image.decode(bytes, image.Caps.default())?
+    let grid_img: image.Image = image.resample(src, 32u32, 32u32, .Box)?
+    let grid: Vec<f64> = Vec.with_capacity<f64>(1024u64)
+    for y in 0..32u64 {
+        for x in 0..32u64 {
+            let at: u64 = (y * 32u64 + x) * 4u64
+            grid.push(luminance(grid_img.pixels[at], grid_img.pixels[at + 1u64], grid_img.pixels[at + 2u64]).to_f64())
+        }
+    }
+    let coeffs: Vec<f64> = dct32(grid)
+    let low: Vec<f64> = Vec.with_capacity<f64>(64u64)
+    for v in 0..8u64 {
+        for u in 0..8u64 {
+            low.push(coeffs[v * 32u64 + u])
+        }
+    }
+    let sorted: Vec<f64> = Vec.new()
+    for c in low { sorted.push(c) }
+    sorted.sort()
+    let median: f64 = (sorted[31] + sorted[32]) / 2.0f64
+    let hash: u64 = 0u64
+    for v in 0..8u64 {
+        for u in 0..8u64 {
+            if coeffs[v * 32u64 + u] > median {
+                hash |= 1u64 << (v * 8u64 + u)
+            }
+        }
+    }
+    hash
+}
+
+/// Fuzzy similarity of two encoded images, `0..=100`, from their `phash`es:
+/// `100 * (64 - hamming) / 64`.
+pub fn phash_ratio(a: [u8], b: [u8]) -> u64 fails { image.Error } {
+    image_score_from_hashes(phash(a)?, phash(b)?)
+}
+
+/// Hamming distance between the `phash`es of two encoded images, `0..=64`.
+pub fn phash_distance(a: [u8], b: [u8]) -> u64 fails { image.Error } {
+    hamming(phash(a)?, phash(b)?)
+}
+
 /// Build a binary PPM (P6) image of size `w`×`h` where each pixel's gray value is
 /// `shade(x, y, w, h)`, clamped to `0..=255`. Test helper; also handy for
 /// hand-made fixtures. (PPM has no alpha; the byte is replicated into R, G, B.)
@@ -174,6 +262,22 @@ test "image_extract ranks by hash and survives duplicates and cutoff" {
     let one: Option<Scored> = image_extract_one(grad, [mirror, grad])?
     assert (one ?? Scored { index: 99u64, score: 0u64 }).index == 1u64
     assert image_extract_one(grad, [])?.is_none()
+}
+
+test "phash: constant image is deterministic, identity is 100" {
+    let flat: Vec<u8> = ppm_gray(32u32, 32u32, { _, _, _, _ => 128u64 })
+    assert phash(flat)? == phash(flat)?
+    assert phash(flat)? != 0u64
+    assert phash_ratio(flat, flat)? == 100u64
+    assert phash_distance(flat, flat)? == 0u64
+}
+
+test "phash: gradient and mirror are far apart, ratio is symmetric" {
+    let grad: Vec<u8> = ppm_gray(32u32, 32u32, { x, _, w, _ => x * 255u64 / (w.to_u64() - 1u64) })
+    let mirror: Vec<u8> = ppm_gray(32u32, 32u32, { x, _, w, _ => 255u64 - x * 255u64 / (w.to_u64() - 1u64) })
+    assert phash_ratio(grad, mirror)? == phash_ratio(mirror, grad)?
+    assert phash_distance(grad, mirror)? > 32u64
+    assert phash_ratio(grad, mirror)? < 50u64
 }
 
 test "undecodable input fails image.Error" {

@@ -79,17 +79,23 @@ query once and ranks by `dhash`; `image_extract_one` returns the single best.
 Decode failures fail with `image.Error`. `redfuzz.ppm_gray(w, h, shade)`
 builds hand-made P6 fixtures (used by the tests).
 
+**pHash** (`redfuzz.phash`, `phash_ratio`, `phash_distance`) is the DCT
+variant: downsample to 32×32 luminance, separable DCT-II, keep the top-left
+8×8 low-frequency coefficients, threshold at their median. It survives blur,
+sharpening, and compression better than `dhash`, at the cost of a 32×32
+transform per image.
+
 ## Run
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"   # after: curl -fsSL https://blood-lang.org/install.sh | sh
-blood test                             # 24 tests, no socket, no deps
+blood test                             # 26 tests, no socket, no deps
 blood check && blood lint && blood build -o ./redfuzz
 ./redfuzz                              # demo
 sh bench/run_bench.sh                  # Blood + Python benchmarks -> bench/results.txt
 ```
 
-Verified on Blood `0.0.26` (Linux x86_64): `blood test` 24/24, `blood check`,
+Verified on Blood `0.0.26` (Linux x86_64): `blood test` 26/26, `blood check`,
 `blood lint` (0 findings), `blood build`, and `blood test --fuzz 500` (7 property
 tests × 500 cases, all passing).
 
@@ -139,7 +145,7 @@ Python layers per call).
 
 ## Testing
 
-24 tests: 17 unit tests (12 string + 5 image) + 7 `std.Tape` property tests.
+26 tests: 19 unit tests (12 string + 7 image) + 7 `std.Tape` property tests.
 
 **Exact scores** — pin fuzzywuzzy values (`hello`/`hallo` = 80,
 `kitten`/`sitting` = 62, `abcd`/`XXXbcdeEEE` partial = 75, token examples = 86,

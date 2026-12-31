@@ -58,17 +58,38 @@ let by_set: Option<redfuzz.Scored> = redfuzz.extract_one_scored("nathan", choice
 input order. In a handler, just call `redfuzz.ratio(...)` directly — it declares
 no `needs`, so it works inside any `service`/`layer`.
 
+## Images
+
+The same idea, for encoded images (PNG, JPEG, GIF, WebP, BMP, QOI, PPM —
+anything `image.decode` reads), via the classic **difference hash** (dHash)
+and **average hash** (aHash):
+
+```blood
+let s: u64 = redfuzz.image_ratio(png_a, png_b)?      // 0..=100, dHash Hamming
+let d: u64 = redfuzz.image_distance(png_a, png_b)?   // 0..=64 differing bits
+let h: u64 = redfuzz.dhash(png_a)?                   // 64-bit hash
+let hits: Vec<redfuzz.Scored> = redfuzz.image_extract(query_png, candidates, 5u64, 0u64)?
+```
+
+`dhash` downsamples to a 9×8 luminance grid and records whether each pixel is
+brighter than its right neighbour — robust to global brightness shifts and
+mild blur, not rotation. `ahash` thresholds an 8×8 grid at its mean.
+`image_ratio` is `100 * (64 - hamming) / 64`. `image_extract` decodes the
+query once and ranks by `dhash`; `image_extract_one` returns the single best.
+Decode failures fail with `image.Error`. `redfuzz.ppm_gray(w, h, shade)`
+builds hand-made P6 fixtures (used by the tests).
+
 ## Run
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"   # after: curl -fsSL https://blood-lang.org/install.sh | sh
-blood test                             # 19 tests, no socket, no deps
+blood test                             # 24 tests, no socket, no deps
 blood check && blood lint && blood build -o ./redfuzz
 ./redfuzz                              # demo
 sh bench/run_bench.sh                  # Blood + Python benchmarks -> bench/results.txt
 ```
 
-Verified on Blood `0.0.26` (Linux x86_64): `blood test` 19/19, `blood check`,
+Verified on Blood `0.0.26` (Linux x86_64): `blood test` 24/24, `blood check`,
 `blood lint` (0 findings), `blood build`, and `blood test --fuzz 500` (7 property
 tests × 500 cases, all passing).
 
@@ -118,7 +139,7 @@ Python layers per call).
 
 ## Testing
 
-19 tests: 12 exact-value unit tests + 7 `std.Tape` property tests.
+24 tests: 17 unit tests (12 string + 5 image) + 7 `std.Tape` property tests.
 
 **Exact scores** — pin fuzzywuzzy values (`hello`/`hallo` = 80,
 `kitten`/`sitting` = 62, `abcd`/`XXXbcdeEEE` partial = 75, token examples = 86,

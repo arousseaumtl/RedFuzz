@@ -1,0 +1,182 @@
+namespace redfuzz
+
+/// Perceptual image matching, the image analogue of `ratio`: decode, downscale to a
+/// tiny grid, and compare a 64-bit hash with a Hamming distance. Scores are
+/// integers `0..=100` (`100` = identical hash, `0` = all 64 bits differ).
+///
+/// `dhash` (difference hash) is the default: it records, per row of a 9×8
+/// luminance grid, whether each pixel is brighter than its right neighbour, so
+/// it is robust to global brightness shifts and mild blur, but not to rotation.
+/// `ahash` (average hash) thresholds an 8×8 grid at its mean luminance instead.
+/// Any decodable format works (PNG, JPEG, GIF, WebP, BMP, QOI, PPM); inputs are
+/// resampled with `image.resample(..., .Box)`.
+pub fn luminance(r: u8, g: u8, b: u8) -> u32 {
+    ((r.to_u32() * 299u32) + (g.to_u32() * 587u32) + (b.to_u32() * 114u32)) / 1000u32
+}
+
+priv fn lum_at(img: view image.Image, w: u32, x: u64, y: u64) -> u32 {
+    let at: u64 = (y * w.to_u64() + x) * 4u64
+    luminance(img.pixels[at], img.pixels[at + 1u64], img.pixels[at + 2u64])
+}
+
+/// 64-bit difference hash of `bytes`: bit `y * 8 + x` (row-major, `y` in `0..8`,
+/// `x` in `0..8`) is set when the luminance at `(x, y)` of the 9×8 grid is
+/// greater than at `(x + 1, y)`.
+pub fn dhash(bytes: [u8]) -> u64 fails { image.Error } {
+    let src: image.Image = image.decode(bytes, image.Caps.default())?
+    let grid: image.Image = image.resample(src, 9u32, 8u32, .Box)?
+    let hash: u64 = 0u64
+    for y in 0..8u64 {
+        for x in 0..8u64 {
+            if lum_at(grid, 9u32, x, y) > lum_at(grid, 9u32, x + 1u64, y) {
+                hash |= 1u64 << (y * 8u64 + x)
+            }
+        }
+    }
+    hash
+}
+
+/// 64-bit average hash of `bytes`: bit `y * 8 + x` is set when the luminance at
+/// `(x, y)` of the 8×8 grid is strictly greater than the grid's mean luminance.
+pub fn ahash(bytes: [u8]) -> u64 fails { image.Error } {
+    let src: image.Image = image.decode(bytes, image.Caps.default())?
+    let grid: image.Image = image.resample(src, 8u32, 8u32, .Box)?
+    let sum: u64 = 0u64
+    for y in 0..8u64 {
+        for x in 0..8u64 {
+            sum += lum_at(grid, 8u32, x, y).to_u64()
+        }
+    }
+    let mean: u64 = sum / 64u64
+    let hash: u64 = 0u64
+    for y in 0..8u64 {
+        for x in 0..8u64 {
+            if lum_at(grid, 8u32, x, y).to_u64() > mean {
+                hash |= 1u64 << (y * 8u64 + x)
+            }
+        }
+    }
+    hash
+}
+
+/// Hamming distance between two 64-bit hashes (number of differing bits, `0..=64`).
+pub fn hamming(a: u64, b: u64) -> u64 {
+    let diff: u64 = a ^ b
+    let count: u64 = 0u64
+    while diff != 0u64 {
+        count += diff & 1u64
+        diff >>= 1u64
+    }
+    count
+}
+
+/// Fuzzy similarity of two encoded images, `0..=100`, from their `dhash`es:
+/// `100 * (64 - hamming) / 64`. Identical images score `100`; a left-to-right
+/// brightness gradient and its mirror score `0`.
+pub fn image_ratio(a: [u8], b: [u8]) -> u64 fails { image.Error } {
+    image_score_from_hashes(dhash(a)?, dhash(b)?)
+}
+
+priv fn image_score_from_hashes(a: u64, b: u64) -> u64 {
+    ((100u64 * (64u64 - hamming(a, b))) + 32u64) / 64u64
+}
+
+/// Hamming distance between the `dhash`es of two encoded images, `0..=64`.
+pub fn image_distance(a: [u8], b: [u8]) -> u64 fails { image.Error } {
+    hamming(dhash(a)?, dhash(b)?)
+}
+
+/// Rank encoded `choices` against an encoded `query` by `image_ratio`, best first;
+/// ties keep input order. `limit: 0` returns all; `score_cutoff` drops weaker
+/// hits. The query is decoded once; an undecodable choice fails the whole call.
+pub fn image_extract(query: [u8], choices: [[u8]], limit: u64, score_cutoff: u64) -> Vec<Scored> fails { image.Error } {
+    let qh: u64 = dhash(query)?
+    let scored: Vec<Scored> = Vec.with_capacity<Scored>(choices.len())
+    for i in 0..choices.len() {
+        let s: u64 = image_score_from_hashes(qh, dhash(choices[i])?)
+        if s >= score_cutoff { scored.push(Scored { index: i, score: s }) }
+    }
+    let want: u64 = if limit == 0u64 { scored.len() } else { std.num.min(limit, scored.len()) }
+    let out: Vec<Scored> = Vec.new()
+    let used: Vec<bool> = Vec.with_capacity<bool>(scored.len())
+    for _ in 0..scored.len() { used.push(false) }
+    for _ in 0..want {
+        let pick: u64 = 0u64
+        let found: bool = false
+        for i in 0..scored.len() {
+            if used[i] { continue }
+            if !found || scored[i].score > scored[pick].score { pick = i; found = true }
+        }
+        if !found { break }
+        used[pick] = true
+        out.push(scored[pick])
+    }
+    out
+}
+
+/// The single best `image_ratio` match in `choices`, or `.None` when empty.
+pub fn image_extract_one(query: [u8], choices: [[u8]]) -> Option<Scored> fails { image.Error } {
+    let hits: Vec<Scored> = image_extract(query, choices, 1u64, 0u64)?
+    if hits.len() == 0u64 { .None } else { .Some(hits[0]) }
+}
+
+/// Build a binary PPM (P6) image of size `w`×`h` where each pixel's gray value is
+/// `shade(x, y, w, h)`, clamped to `0..=255`. Test helper; also handy for
+/// hand-made fixtures. (PPM has no alpha; the byte is replicated into R, G, B.)
+pub fn ppm_gray(w: u32, h: u32, shade: |u64, u64, u32, u32| -> u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new()
+    let header: std.bytes.Bytes = std.bytes.Bytes.new()
+    header.push_str("P6\n${w} ${h}\n255\n")
+    out.push_bytes(header.view_of())
+    for y in 0..h.to_u64() {
+        for x in 0..w.to_u64() {
+            let v: u8 = std.num.min(shade(x, y, w, h), 255u64).to_u8()
+            out.push(v)
+            out.push(v)
+            out.push(v)
+        }
+    }
+    out
+}
+
+test "dhash: gradient and its mirror are maximally different, identity is 100" {
+    let grad: Vec<u8> = ppm_gray(32u32, 32u32, { x, _, w, _ => x * 255u64 / (w.to_u64() - 1u64) })
+    let mirror: Vec<u8> = ppm_gray(32u32, 32u32, { x, _, w, _ => 255u64 - x * 255u64 / (w.to_u64() - 1u64) })
+    assert dhash(grad)? == 0u64
+    assert dhash(mirror)? == u64.MAX
+    assert image_distance(grad, grad)? == 0u64
+    assert image_distance(grad, mirror)? == 64u64
+    assert image_ratio(grad, grad)? == 100u64
+    assert image_ratio(grad, mirror)? == 0u64
+}
+
+test "ahash: left-dark right-bright halves hash by mean" {
+    let halves: Vec<u8> = ppm_gray(32u32, 32u32, { x, _, w, _ => if x < w.to_u64() / 2u64 { 0u64 } else { 255u64 } })
+    assert ahash(halves)? == 0xF0F0F0F0F0F0F0F0u64
+    assert ahash(halves)? != 0u64
+}
+
+test "hamming counts differing bits" {
+    assert hamming(0u64, 0u64) == 0u64
+    assert hamming(0b1010u64, 0b0101u64) == 4u64
+    assert hamming(u64.MAX, 0u64) == 64u64
+}
+
+test "image_extract ranks by hash and survives duplicates and cutoff" {
+    let grad: Vec<u8> = ppm_gray(32u32, 32u32, { x, _, w, _ => x * 255u64 / (w.to_u64() - 1u64) })
+    let mirror: Vec<u8> = ppm_gray(32u32, 32u32, { x, _, w, _ => 255u64 - x * 255u64 / (w.to_u64() - 1u64) })
+    let hits: Vec<Scored> = image_extract(grad, [mirror, grad, grad], 0u64, 0u64)?
+    assert hits.len() == 3u64
+    assert hits[0].index == 1u64 && hits[0].score == 100u64
+    assert hits[1].index == 2u64 && hits[1].score == 100u64
+    assert hits[2].index == 0u64 && hits[2].score == 0u64
+    assert image_extract(grad, [mirror, grad], 0u64, 50u64)?.len() == 1u64
+    let one: Option<Scored> = image_extract_one(grad, [mirror, grad])?
+    assert (one ?? Scored { index: 99u64, score: 0u64 }).index == 1u64
+    assert image_extract_one(grad, [])?.is_none()
+}
+
+test "undecodable input fails image.Error" {
+    let r: Result<u64, image.Error> = try { .Ok(dhash([0u8, 1u8, 2u8, 3u8])?) } catch { e => .Err(e) }
+    assert r is .Err(_)
+}

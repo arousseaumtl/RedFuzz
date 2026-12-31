@@ -55,6 +55,34 @@ run `blood pkg add redfuzz` and paste the printed lines into `package.blood`.
   scorer, e.g. `{ a, b => redfuzz.token_set_ratio(a, b) }` (closure syntax uses
   braces, not pipes).
 
+## Images
+
+All take encoded bytes (`[u8]`), decode via `image.decode`, resample with
+`image.resample(..., .Box)`, and fail with `image.Error`. Luminance is
+`(299*r + 587*g + 114*b) / 1000`; alpha is ignored. Dependency:
+`Dep { name: "image", source: .Blood, caps: [] }` (already in `package.blood`).
+
+- `dhash(bytes: [u8]) -> u64 fails { image.Error }` — 64-bit difference hash:
+  bit `y*8 + x` (row-major, `y` in `0..8`, `x` in `0..8`) is set when the
+  luminance at `(x, y)` of the 9×8 grid is greater than at `(x+1, y)`.
+  Robust to global brightness shifts and mild blur; NOT rotation-invariant.
+- `ahash(bytes: [u8]) -> u64 fails { image.Error }` — 64-bit average hash:
+  bit set when the luminance at `(x, y)` of the 8×8 grid is strictly greater
+  than the grid's mean luminance.
+- `hamming(a: u64, b: u64) -> u64` — number of differing bits, `0..=64`.
+- `image_ratio(a: [u8], b: [u8]) -> u64 fails { image.Error }` — `0..=100`,
+  `100 * (64 - hamming(dhash(a), dhash(b))) / 64`. Identical: 100.
+- `image_distance(a: [u8], b: [u8]) -> u64 fails { image.Error }` — Hamming
+  distance of the two `dhash`es, `0..=64`.
+- `image_extract(query: [u8], choices: [[u8]], limit: u64, score_cutoff: u64)
+  -> Vec<Scored> fails { image.Error }` — rank by `image_ratio`, best first,
+  ties keep input order; query decoded once; an undecodable choice fails all.
+- `image_extract_one(query: [u8], choices: [[u8]]) -> Option<Scored> fails { image.Error }`.
+- `luminance(r: u8, g: u8, b: u8) -> u32` — Rec. 601 integer luminance.
+- `ppm_gray(w: u32, h: u32, shade: |u64, u64, u32, u32| -> u64) -> Vec<u8>` —
+  build a P6 fixture where each pixel's gray value is `shade(x, y, w, h)`
+  clamped to `0..=255`.
+
 ## Usage examples
 
     let s: u64 = redfuzz.ratio("hello", "hallo")          // 80
@@ -97,7 +125,7 @@ Reproduce with `sh bench/run_bench.sh` (writes `bench/results.txt`).
 
 ## Tests and verification
 
-- `blood test` — 19 tests: 12 exact-score/edge/Unicode unit tests + 7 `std.Tape`
+- `blood test` — 24 tests: 17 unit tests (12 string + 5 image) + 7 `std.Tape`
   property tests (bounds, identity, triangle inequality, argmax, descending).
 - `blood test --fuzz 500 -k 'fuzz:'` — deeper property search (VM, shrinking).
 - `blood check`, `blood lint` (0 findings), `blood build -o ./redfuzz`.

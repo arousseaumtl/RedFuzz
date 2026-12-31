@@ -125,12 +125,12 @@ All take encoded bytes (`[u8]`), decode via `image.decode`, resample with
 
 ## Performance (Linux x86_64, Blood 0.0.26, -O3; identical LCG corpora, seed 42)
 
-- `ratio` short (5 chars): 361 ns (fuzzywuzzy: 1,682 ns)
-- `ratio` medium (100 chars, 10% mutated): 4,437 ns (fuzzywuzzy: 2,097 ns)
-- `ratio` repeated (`a`×1000 vs `a`×999+`b`): 5,023 ns (fuzzywuzzy: 1,783 ns)
-- `partial_ratio` 10-in-200: 645 ns (fuzzywuzzy: 10,326 ns)
-- `token_set_ratio` 9-token sentences: 4,775 ns (fuzzywuzzy: 15,446 ns)
-- `extract` over 1,000 choices: 478 µs (fuzzywuzzy: 23,908 µs)
+- `ratio` short (5 chars): 379 ns (fuzzywuzzy: 1,734 ns)
+- `ratio` medium (100 chars, 10% mutated): 4,574 ns (fuzzywuzzy: 2,157 ns)
+- `ratio` repeated (`a`×1000 vs `a`×999+`b`): 5,161 ns (fuzzywuzzy: 1,822 ns)
+- `partial_ratio` 10-in-200: 656 ns (fuzzywuzzy: 10,854 ns)
+- `token_set_ratio` 9-token sentences: 4,954 ns (fuzzywuzzy: 16,170 ns)
+- `extract` over 1,000 choices: 501 µs (fuzzywuzzy: 25,619 µs)
 
 Autojunk (popular chars dropped from the index when `len(b) >= 200`, best
 match extended over them) keeps repeated-character inputs linear. A `j2len`

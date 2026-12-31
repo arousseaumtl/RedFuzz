@@ -113,12 +113,12 @@ Blood numbers are `blood bench` medians (-O3), Python numbers are medians of 3
 
 | Workload | redfuzz (Blood) | fuzzywuzzy (Python) | Speedup |
 |---|---|---|---|
-| `ratio` — short (5 chars) | 361 ns | 1,682 ns | 4.7× |
-| `ratio` — medium (100 chars, 10% mutated) | 4,437 ns | 2,097 ns | 0.5× (2.1× slower) |
-| `ratio` — repeated (`a`×1000 vs `a`×999+`b`) | 5,023 ns | 1,783 ns | 0.4× (2.8× slower) |
-| `partial_ratio` — 10 in 200 | 645 ns | 10,326 ns | 16× |
-| `token_set_ratio` — 9-token sentences | 4,775 ns | 15,446 ns | 3.2× |
-| `extract` — 1,000 choices | 478 µs | 23,908 µs | 50× |
+| `ratio` — short (5 chars) | 379 ns | 1,734 ns | 4.6× |
+| `ratio` — medium (100 chars, 10% mutated) | 4,574 ns | 2,157 ns | 0.5× (2.1× slower) |
+| `ratio` — repeated (`a`×1000 vs `a`×999+`b`) | 5,161 ns | 1,822 ns | 0.4× (2.8× slower) |
+| `partial_ratio` — 10 in 200 | 656 ns | 10,854 ns | 17× |
+| `token_set_ratio` — 9-token sentences | 4,954 ns | 16,170 ns | 3.3× |
+| `extract` — 1,000 choices | 501 µs | 25,619 µs | 51× |
 
 Honest note: Python's `difflib` still wins the two `ratio` cases. Its
 `find_longest_match` uses a `j2len` DP (O(1) per candidate pair instead of
@@ -173,6 +173,9 @@ Python layers per call).
 - Bounds audit: every index access is loop-bound — DP rows are `len+1`,
   the ASCII bucket index is guarded `< 128`, partial `end` is clamped to
   `long.len()`, and matching uses an explicit stack (no recursion).
+- Images: decode is capped by `image.Caps.default()` (32M pixels), every hash
+  works on fixed grids (9×8, 8×8, 32×32) with index arithmetic bounded by the
+  grid size, and `phash`'s DCT is a fixed 32×32 separable transform.
 
 **Properties** — random strings (ASCII and Unicode alphabets) assert bounds,
 identity, `levenshtein` symmetry + triangle inequality, padded-copy

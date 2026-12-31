@@ -483,56 +483,11 @@ pub fn extract_one_scored(query: str, choices: [str], scorer: |str, str| -> u64)
     if hits.len() == 0u64 { .None } else { .Some(hits[0]) }
 }
 
-test "levenshtein counts edits" {
-    assert levenshtein("kitten", "sitting") == 3u64
-    assert levenshtein("", "abc") == 3u64
-    assert levenshtein("abc", "abc") == 0u64
-    assert levenshtein("café", "cafe") == 1u64
-}
 
-test "ratio matches fuzzywuzzy SequenceMatcher scores" {
-    assert ratio("hello", "hello") == 100u64
-    assert ratio("hello", "hallo") == 80u64
-    assert ratio("kitten", "sitting") == 62u64
-    assert ratio("", "") == 100u64
-    assert ratio("abc", "") == 0u64
-    assert ratio("abc", "def") == 0u64
-}
 
-test "partial_ratio matches fuzzywuzzy block-aligned scores" {
-    assert partial_ratio("hello", "hello world") == 100u64
-    assert partial_ratio("abc", "xxabcxx") == 100u64
-    assert partial_ratio("abcd", "XXXbcdeEEE") == 75u64
-    assert partial_ratio("helo", "hello world") > partial_ratio("helo", "zzz")
-}
 
-test "token_sort_ratio ignores word order" {
-    assert token_sort_ratio("hello world", "world hello") == 100u64
-    assert token_sort_ratio("the quick brown fox", "brown fox the quick") == 100u64
-    assert token_sort_ratio("fuzzywuzzy was a bear", "fuzzy was a bear") == 86u64
-}
 
-test "token_set_ratio ignores order and duplicates" {
-    assert token_set_ratio("hello world", "world hello") == 100u64
-    assert token_set_ratio("a b c", "c b a") == 100u64
-    assert token_set_ratio("hello hello world", "world hello") == 100u64
-    assert token_set_ratio("fuzzywuzzy was a bear", "fuzzy was a bear") == 86u64
-}
 
-test "extract ranks by score, ties keep input order, cutoff filters" {
-    let hits: Vec<Scored> = extract("hello", ["hallo", "hello", "bye"], 0u64, 0u64)
-    assert hits.len() == 3u64
-    assert hits[0].index == 1u64 && hits[0].score == 100u64
-    assert hits[1].index == 0u64 && hits[1].score == 80u64
-    assert hits[2].index == 2u64
-
-    let cut: Vec<Scored> = extract("hello", ["hallo", "hello", "bye"], 0u64, 95u64)
-    assert cut.len() == 1u64 && cut[0].index == 1u64
-
-    let one: Option<Scored> = extract_one("nathan", ["nathaniel", "nathan", "nate"])
-    assert (one ?? Scored { index: 99u64, score: 0u64 }).index == 1u64
-    assert extract_one("x", []).is_none()
-}
 
 priv fn tape_str(mut t: std.Tape, max_len: u64) -> str {
     let len: u64 = t.pick(max_len + 1u64)
@@ -543,144 +498,16 @@ priv fn tape_str(mut t: std.Tape, max_len: u64) -> str {
     b.to_str() ?? ""
 }
 
-test "fuzz: ratio is bounded, identity is 100, and deterministic (asymmetric like difflib)" (seed: u64, mut t: std.Tape) {
-    let a: str = tape_str(mut t, 24u64)
-    let b: str = tape_str(mut t, 24u64)
-    assert ratio(a, a) == 100u64
-    assert ratio(a, b) <= 100u64
-    assert ratio(a, b) == ratio(a, b)
-    // difflib matching blocks depend on argument order: "aaba"/"baaa" is 75 one way, 50 the other.
-    assert ratio("aaba", "baaa") == 75u64
-    assert ratio("baaa", "aaba") == 50u64
-}
 
-test "fuzz: levenshtein is symmetric, identity is 0, triangle holds" (seed: u64, mut t: std.Tape) {
-    let a: str = tape_str(mut t, 16u64)
-    let b: str = tape_str(mut t, 16u64)
-    let c: str = tape_str(mut t, 16u64)
-    assert levenshtein(a, b) == levenshtein(b, a)
-    assert levenshtein(a, a) == 0u64
-    assert levenshtein(a, c) <= levenshtein(a, b) + levenshtein(b, c)
-}
 
-test "fuzz: partial_ratio is bounded, and finds a padded copy exactly" (seed: u64, mut t: std.Tape) {
-    let a: str = tape_str(mut t, 12u64)
-    let b: str = tape_str(mut t, 24u64)
-    assert partial_ratio(a, b) <= 100u64
-    if a.len() > 0u64 {
-        let padded: std.bytes.Bytes = std.bytes.Bytes.new()
-        padded.push_str("xx")
-        padded.push_str(a)
-        padded.push_str("xx")
-        assert partial_ratio(a, padded.to_str() ?? "") == 100u64
-    }
-}
 
-test "fuzz: token scorers are bounded and identity is 100" (seed: u64, mut t: std.Tape) {
-    let a: str = tape_str(mut t, 20u64)
-    let b: str = tape_str(mut t, 20u64)
-    assert token_sort_ratio(a, a) == 100u64
-    assert token_sort_ratio(a, b) <= 100u64
-    assert token_set_ratio(a, b) <= 100u64
-    if tokenize(a).len() > 0u64 {
-        assert token_set_ratio(a, a) == 100u64
-    }
-}
 
-test "fuzz: extract_one returns the argmax of ratio and extract is descending" (seed: u64, mut t: std.Tape) {
-    let choices: Vec<str> = Vec.new()
-    for _ in 0..5u64 {
-        choices.push(tape_str(mut t, 12u64))
-    }
-    let query: str = tape_str(mut t, 12u64)
-    let one: Option<Scored> = extract_one(query, choices)
-    let .Some(best) = one else { assert false }
-    assert best.index < choices.len()
-    assert best.score == ratio(query, choices[best.index])
-    for i in 0..choices.len() {
-        assert best.score >= ratio(query, choices[i])
-    }
-    let hits: Vec<Scored> = extract(query, choices, 0u64, 0u64)
-    assert hits.len() == choices.len()
-    for i in 1..hits.len() {
-        assert hits[i - 1u64].score >= hits[i].score
-    }
-}
 
-test "empty and single-char inputs never trap and score at the extremes" {
-    assert ratio("", "x") == 0u64
-    assert ratio("x", "") == 0u64
-    assert ratio("x", "x") == 100u64
-    assert ratio("x", "y") == 0u64
-    assert ratio("ab", "ba") <= 100u64
-    assert partial_ratio("", "abc") == 0u64
-    assert partial_ratio("abc", "") == 0u64
-    assert partial_ratio("x", "x") == 100u64
-    assert levenshtein("x", "") == 1u64
-    assert levenshtein("", "x") == 1u64
-    assert token_sort_ratio("", "") == 100u64
-    assert token_set_ratio("", "") == 0u64
-    assert token_set_ratio("a", "") == 0u64
-}
 
-test "partial_ratio clamps windows at the end of the longer string" {
-    assert partial_ratio("abcde", "xxabcd") <= 100u64
-    assert partial_ratio("abcde", "abcd") == 100u64
-    assert partial_ratio("abcde", "xbcde") == 80u64
-    assert partial_ratio("abcde", "abcde") == 100u64
-    assert partial_ratio("abcdef", "xxabc") <= 100u64
-}
 
-test "unicode is measured in scalars, not bytes (2-byte, 3-byte, 4-byte)" {
-    assert levenshtein("é", "") == 1u64
-    assert levenshtein("😀", "") == 1u64
-    assert levenshtein("Ω", "ω") == 1u64
-    assert ratio("café", "cafe") == 75u64
-    assert ratio("😀", "😀") == 100u64
-    assert ratio("😀", "😃") == 0u64
-    assert partial_ratio("café", "le café au lait") == 100u64
-    assert token_sort_ratio("café au lait", "au lait café") == 100u64
-    assert token_set_ratio("café au lait", "lait café au") == 100u64
-}
 
-test "tokenize handles whitespace runs, tabs, newlines, and unicode tokens" {
-    assert tokenize("").len() == 0u64
-    assert tokenize("   \t\n").len() == 0u64
-    assert tokenize("  a   b\tc\nd ").len() == 4u64
-    assert tokenize("café 😀").len() == 2u64
-    assert tokenize("one").len() == 1u64
-    assert tokenize("a  a  a").len() == 3u64
-    assert token_set_ratio("a a a", "a") == 100u64
-}
 
-test "extract survives limit above length, cutoff above 100, duplicates, empty choices" {
-    let choices: Vec<str> = ["hello", "hello", "hallo"]
-    let all: Vec<Scored> = extract("hello", choices, 999u64, 0u64)
-    assert all.len() == 3u64
-    assert all[0].score == 100u64 && all[1].score == 100u64
-    assert extract("hello", choices, 0u64, 101u64).len() == 0u64
-    assert extract("hello", choices, 0u64, 100u64).len() == 2u64
-    assert extract("hello", [], 0u64, 0u64).len() == 0u64
-    assert extract_one("hello", []).is_none()
-    let one: Option<Scored> = extract_one("hello", choices)
-    assert (one ?? Scored { index: 99u64, score: 0u64 }).index == 0u64
-}
 
-test "degenerate repeated inputs are exact and do not blow up (autojunk bait)" {
-    let a: std.bytes.Bytes = std.bytes.Bytes.new()
-    for _ in 0..1000u64 { a.push_byte(97u8) }
-    let b: std.bytes.Bytes = std.bytes.Bytes.new()
-    for _ in 0..999u64 { b.push_byte(97u8) }
-    b.push_byte(98u8)
-    let sa: str = a.to_str() ?? ""
-    let sb: str = b.to_str() ?? ""
-    assert ratio(sa, sa) == 100u64
-    assert ratio(sa, sb) == 100u64
-    assert levenshtein(sa, sb) == 1u64
-    assert partial_ratio(sa, sb) == 100u64
-    assert ratio("abababab", "abababab") == 100u64
-    assert ratio("aaaaab", "aaaaac") == 83u64
-}
 
 priv fn tape_str_unicode(mut t: std.Tape, max_len: u64) -> str {
     let codepoints: Vec<u32> = [97u32, 98u32, 99u32, 233u32, 937u32, 128512u32, 32u32]
@@ -690,33 +517,5 @@ priv fn tape_str_unicode(mut t: std.Tape, max_len: u64) -> str {
         push_utf8(mut b, codepoints[t.pick(codepoints.len())])
     }
     b.to_str() ?? ""
-}
-
-test "fuzz: unicode inputs stay bounded, identity is exact" (seed: u64, mut t: std.Tape) {
-    let a: str = tape_str_unicode(mut t, 16u64)
-    let b: str = tape_str_unicode(mut t, 16u64)
-    assert ratio(a, a) == 100u64
-    assert ratio(a, b) <= 100u64
-    assert levenshtein(a, a) == 0u64
-    assert partial_ratio(a, b) <= 100u64
-    assert partial_ratio(a, a) == 100u64
-    assert token_sort_ratio(a, a) == 100u64
-    if tokenize(a).len() > 0u64 {
-        assert token_set_ratio(a, a) == 100u64
-    }
-}
-
-test "fuzz: extract over unicode choices returns in-bounds argmax" (seed: u64, mut t: std.Tape) {
-    let choices: Vec<str> = Vec.new()
-    for _ in 0..5u64 {
-        choices.push(tape_str_unicode(mut t, 12u64))
-    }
-    let query: str = tape_str_unicode(mut t, 12u64)
-    let .Some(best) = extract_one(query, choices) else { assert false }
-    assert best.index < choices.len()
-    assert best.score == ratio(query, choices[best.index])
-    for i in 0..choices.len() {
-        assert best.score >= ratio(query, choices[i])
-    }
 }
 

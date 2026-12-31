@@ -1,6 +1,11 @@
+/// `redfuzz`: fuzzywuzzy-shaped string matching (`ratio`, `partial_ratio`,
+/// `token_sort_ratio`, `token_set_ratio`, `extract`) and perceptual image
+/// matching (`dhash`, `ahash`, `phash`, `image_auto`) for Blood. Pure Blood:
+/// no capabilities, no FFI. Tests live in `redfuzz_tests.blood` and
+/// `image_tests.blood`.
 Package {
     name: "redfuzz"
-    version: "0.1.0"
+    src: "."
     entry: "redfuzz.main"
     deps: [
         Dep { name: "image", source: .Blood, caps: [] }

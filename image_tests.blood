@@ -1,0 +1,84 @@
+/// Tests for `redfuzz` perceptual image matching: hash properties, `image_auto` winner selection, and error handling.
+namespace redfuzz
+
+test "dhash: gradient and its mirror are maximally different, identity is 100" {
+    let grad: Vec<u8> = ppm_gray(32u32, 32u32, { x, _, w, _ => x * 255u64 / (w.to_u64() - 1u64) })
+    let mirror: Vec<u8> = ppm_gray(32u32, 32u32, { x, _, w, _ => 255u64 - x * 255u64 / (w.to_u64() - 1u64) })
+    assert dhash(grad)? == 0u64
+    assert dhash(mirror)? == u64.MAX
+    assert image_distance(grad, grad)? == 0u64
+    assert image_distance(grad, mirror)? == 64u64
+    assert image_ratio(grad, grad)? == 100u64
+    assert image_ratio(grad, mirror)? == 0u64
+}
+
+
+test "ahash: left-dark right-bright halves hash by mean" {
+    let halves: Vec<u8> = ppm_gray(32u32, 32u32, { x, _, w, _ => if x < w.to_u64() / 2u64 { 0u64 } else { 255u64 } })
+    assert ahash(halves)? == 0xF0F0F0F0F0F0F0F0u64
+    assert ahash(halves)? != 0u64
+}
+
+
+test "hamming counts differing bits" {
+    assert hamming(0u64, 0u64) == 0u64
+    assert hamming(0b1010u64, 0b0101u64) == 4u64
+    assert hamming(u64.MAX, 0u64) == 64u64
+}
+
+
+test "image_extract ranks by hash and survives duplicates and cutoff" {
+    let grad: Vec<u8> = ppm_gray(32u32, 32u32, { x, _, w, _ => x * 255u64 / (w.to_u64() - 1u64) })
+    let mirror: Vec<u8> = ppm_gray(32u32, 32u32, { x, _, w, _ => 255u64 - x * 255u64 / (w.to_u64() - 1u64) })
+    let hits: Vec<Scored> = image_extract(grad, [mirror, grad, grad], 0u64, 0u64)?
+    assert hits.len() == 3u64
+    assert hits[0].index == 1u64 && hits[0].score == 100u64
+    assert hits[1].index == 2u64 && hits[1].score == 100u64
+    assert hits[2].index == 0u64 && hits[2].score == 0u64
+    assert image_extract(grad, [mirror, grad], 0u64, 50u64)?.len() == 1u64
+    let one: Option<Scored> = image_extract_one(grad, [mirror, grad])?
+    assert (one ?? Scored { index: 99u64, score: 0u64 }).index == 1u64
+    assert image_extract_one(grad, [])?.is_none()
+}
+
+
+test "phash: constant image is deterministic, identity is 100" {
+    let flat: Vec<u8> = ppm_gray(32u32, 32u32, { _, _, _, _ => 128u64 })
+    assert phash(flat)? == phash(flat)?
+    assert phash(flat)? != 0u64
+    assert phash_ratio(flat, flat)? == 100u64
+    assert phash_distance(flat, flat)? == 0u64
+}
+
+
+test "phash: gradient and mirror are far apart, ratio is symmetric" {
+    let grad: Vec<u8> = ppm_gray(32u32, 32u32, { x, _, w, _ => x * 255u64 / (w.to_u64() - 1u64) })
+    let mirror: Vec<u8> = ppm_gray(32u32, 32u32, { x, _, w, _ => 255u64 - x * 255u64 / (w.to_u64() - 1u64) })
+    assert phash_ratio(grad, mirror)? == phash_ratio(mirror, grad)?
+    assert phash_distance(grad, mirror)? > 32u64
+    assert phash_ratio(grad, mirror)? < 50u64
+}
+
+
+test "image_auto picks the best hash, ties favour dHash" {
+    let grad: Vec<u8> = ppm_gray(32u32, 32u32, { x, _, w, _ => x * 255u64 / (w.to_u64() - 1u64) })
+    let mirror: Vec<u8> = ppm_gray(32u32, 32u32, { x, _, w, _ => 255u64 - x * 255u64 / (w.to_u64() - 1u64) })
+    let same: ImageAuto = image_auto(grad, grad)?
+    assert same.score == 100u64
+    assert same.method == .DHash
+    assert same.dhash == 100u64 && same.ahash == 100u64 && same.phash == 100u64
+    let auto: ImageAuto = image_auto(grad, mirror)?
+    assert auto.dhash == 0u64
+    assert auto.ahash == 0u64
+    assert auto.score == auto.phash
+    assert auto.method == .Phash
+    assert auto.score == image_auto_ratio(grad, mirror)?
+}
+
+
+test "undecodable input fails image.Error" {
+    let r: Result<u64, image.Error> = try { .Ok(dhash([0u8, 1u8, 2u8, 3u8])?) } catch { e => .Err(e) }
+    assert r is .Err(_)
+}
+
+

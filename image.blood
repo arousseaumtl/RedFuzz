@@ -19,11 +19,10 @@ priv fn lum_at(img: view image.Image, w: u32, x: u64, y: u64) -> u32 {
     luminance(img.pixels[at], img.pixels[at + 1u64], img.pixels[at + 2u64])
 }
 
-/// 64-bit difference hash of `bytes`: bit `y * 8 + x` (row-major, `y` in `0..8`,
+/// 64-bit difference hash of a decoded image: bit `y * 8 + x` (row-major, `y` in `0..8`,
 /// `x` in `0..8`) is set when the luminance at `(x, y)` of the 9×8 grid is
 /// greater than at `(x + 1, y)`.
-pub fn dhash(bytes: [u8]) -> u64 fails { image.Error } {
-    let src: image.Image = image.decode(bytes, image.Caps.default())?
+priv fn dhash_of(src: view image.Image) -> u64 fails { image.Error } {
     let grid: image.Image = image.resample(src, 9u32, 8u32, .Box)?
     let hash: u64 = 0u64
     for y in 0..8u64 {
@@ -36,10 +35,10 @@ pub fn dhash(bytes: [u8]) -> u64 fails { image.Error } {
     hash
 }
 
-/// 64-bit average hash of `bytes`: bit `y * 8 + x` is set when the luminance at
-/// `(x, y)` of the 8×8 grid is strictly greater than the grid's mean luminance.
-pub fn ahash(bytes: [u8]) -> u64 fails { image.Error } {
-    let src: image.Image = image.decode(bytes, image.Caps.default())?
+/// 64-bit average hash of a decoded image: bit `y * 8 + x` is set when the
+/// luminance at `(x, y)` of the 8×8 grid is strictly greater than the grid's
+/// mean luminance.
+priv fn ahash_of(src: view image.Image) -> u64 fails { image.Error } {
     let grid: image.Image = image.resample(src, 8u32, 8u32, .Box)?
     let sum: u64 = 0u64
     for y in 0..8u64 {
@@ -57,6 +56,16 @@ pub fn ahash(bytes: [u8]) -> u64 fails { image.Error } {
         }
     }
     hash
+}
+
+/// 64-bit difference hash of encoded `bytes` (see `dhash_of`).
+pub fn dhash(bytes: [u8]) -> u64 fails { image.Error } {
+    dhash_of(image.decode(bytes, image.Caps.default())?)?
+}
+
+/// 64-bit average hash of encoded `bytes` (see `ahash_of`).
+pub fn ahash(bytes: [u8]) -> u64 fails { image.Error } {
+    ahash_of(image.decode(bytes, image.Caps.default())?)?
 }
 
 /// Hamming distance between two 64-bit hashes (number of differing bits, `0..=64`).
@@ -160,13 +169,12 @@ priv fn dct32(grid: Vec<f64>) -> Vec<f64> {
     out
 }
 
-/// 64-bit perceptual hash of `bytes` (the classic pHash): downsample to 32×32
-/// luminance, DCT-II, keep the top-left 8×8 low-frequency coefficients, and set
-/// bit `v * 8 + u` when the coefficient at `(u, v)` exceeds their median.
-/// Robust to blur, sharpening, compression, and slight rotation; the DC
-/// coefficient is included in both the median and the hash.
-pub fn phash(bytes: [u8]) -> u64 fails { image.Error } {
-    let src: image.Image = image.decode(bytes, image.Caps.default())?
+/// 64-bit perceptual hash of a decoded image (the classic pHash): downsample to
+/// 32×32 luminance, DCT-II, keep the top-left 8×8 low-frequency coefficients,
+/// and set bit `v * 8 + u` when the coefficient at `(u, v)` exceeds their
+/// median. Robust to blur, sharpening, compression, and slight rotation; the
+/// DC coefficient is included in both the median and the hash.
+priv fn phash_of(src: view image.Image) -> u64 fails { image.Error } {
     let grid_img: image.Image = image.resample(src, 32u32, 32u32, .Box)?
     let grid: Vec<f64> = Vec.with_capacity<f64>(1024u64)
     for y in 0..32u64 {
@@ -197,6 +205,11 @@ pub fn phash(bytes: [u8]) -> u64 fails { image.Error } {
     hash
 }
 
+/// 64-bit perceptual hash of encoded `bytes` (see `phash_of`).
+pub fn phash(bytes: [u8]) -> u64 fails { image.Error } {
+    phash_of(image.decode(bytes, image.Caps.default())?)?
+}
+
 /// Fuzzy similarity of two encoded images, `0..=100`, from their `phash`es:
 /// `100 * (64 - hamming) / 64`.
 pub fn phash_ratio(a: [u8], b: [u8]) -> u64 fails { image.Error } {
@@ -206,6 +219,41 @@ pub fn phash_ratio(a: [u8], b: [u8]) -> u64 fails { image.Error } {
 /// Hamming distance between the `phash`es of two encoded images, `0..=64`.
 pub fn phash_distance(a: [u8], b: [u8]) -> u64 fails { image.Error } {
     hamming(phash(a)?, phash(b)?)
+}
+
+/// Which hash won an `image_auto` comparison.
+@derive(Eq, Show, Copy)
+pub enum ImageMethod { DHash, AHash, Phash }
+
+/// All three perceptual-hash scores for a pair of images, plus the winner.
+/// `score` is the maximum of the three; ties break in favour of `DHash`,
+/// then `AHash`, then `Phash` (cheapest first).
+@derive(Eq, Show)
+pub struct ImageAuto {
+    pub dhash: u64,
+    pub ahash: u64,
+    pub phash: u64,
+    pub score: u64,
+    pub method: ImageMethod,
+}
+
+/// Score two encoded images with all three perceptual hashes (each image is
+/// decoded once) and pick the best. Use this when you do not know which hash
+/// suits the pair; use `image_ratio` / `phash_ratio` when you do.
+pub fn image_auto(a: [u8], b: [u8]) -> ImageAuto fails { image.Error } {
+    let ia: image.Image = image.decode(a, image.Caps.default())?
+    let ib: image.Image = image.decode(b, image.Caps.default())?
+    let dh: u64 = image_score_from_hashes(dhash_of(ia)?, dhash_of(ib)?)
+    let ah: u64 = image_score_from_hashes(ahash_of(ia)?, ahash_of(ib)?)
+    let ph: u64 = image_score_from_hashes(phash_of(ia)?, phash_of(ib)?)
+    let method: ImageMethod = if dh >= ah && dh >= ph { .DHash } else { if ah >= ph { .AHash } else { .Phash } }
+    let score: u64 = if method is .DHash { dh } else { if method is .AHash { ah } else { ph } }
+    ImageAuto { dhash: dh, ahash: ah, phash: ph, score, method }
+}
+
+/// The winning score of `image_auto` (the maximum of the three hash scores).
+pub fn image_auto_ratio(a: [u8], b: [u8]) -> u64 fails { image.Error } {
+    image_auto(a, b)?.score
 }
 
 /// Build a binary PPM (P6) image of size `w`×`h` where each pixel's gray value is
@@ -280,7 +328,23 @@ test "phash: gradient and mirror are far apart, ratio is symmetric" {
     assert phash_ratio(grad, mirror)? < 50u64
 }
 
+test "image_auto picks the best hash, ties favour dHash" {
+    let grad: Vec<u8> = ppm_gray(32u32, 32u32, { x, _, w, _ => x * 255u64 / (w.to_u64() - 1u64) })
+    let mirror: Vec<u8> = ppm_gray(32u32, 32u32, { x, _, w, _ => 255u64 - x * 255u64 / (w.to_u64() - 1u64) })
+    let same: ImageAuto = image_auto(grad, grad)?
+    assert same.score == 100u64
+    assert same.method == .DHash
+    assert same.dhash == 100u64 && same.ahash == 100u64 && same.phash == 100u64
+    let auto: ImageAuto = image_auto(grad, mirror)?
+    assert auto.dhash == 0u64
+    assert auto.ahash == 0u64
+    assert auto.score == auto.phash
+    assert auto.method == .Phash
+    assert auto.score == image_auto_ratio(grad, mirror)?
+}
+
 test "undecodable input fails image.Error" {
     let r: Result<u64, image.Error> = try { .Ok(dhash([0u8, 1u8, 2u8, 3u8])?) } catch { e => .Err(e) }
     assert r is .Err(_)
 }
+

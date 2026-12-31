@@ -87,6 +87,14 @@ All take encoded bytes (`[u8]`), decode via `image.decode`, resample with
   `100 * (64 - hamming(phash(a), phash(b))) / 64`.
 - `phash_distance(a: [u8], b: [u8]) -> u64 fails { image.Error }` — Hamming
   distance of the two `phash`es, `0..=64`.
+- `image_auto(a: [u8], b: [u8]) -> ImageAuto fails { image.Error }` — all
+  three scores in one call (each image decoded once). `ImageAuto` is
+  `@derive(Eq, Show) struct { pub dhash: u64, pub ahash: u64, pub phash: u64,
+  pub score: u64, pub method: ImageMethod }`; `score` is the maximum,
+  `method` the winner (ties: `DHash` > `AHash` > `Phash`). `ImageMethod` is
+  `@derive(Eq, Show, Copy) enum { DHash, AHash, Phash }`.
+- `image_auto_ratio(a: [u8], b: [u8]) -> u64 fails { image.Error }` — the
+  winning `score` only.
 - `ppm_gray(w: u32, h: u32, shade: |u64, u64, u32, u32| -> u64) -> Vec<u8>` —
   build a P6 fixture where each pixel's gray value is `shade(x, y, w, h)`
   clamped to `0..=255`.
@@ -133,7 +141,7 @@ Reproduce with `sh bench/run_bench.sh` (writes `bench/results.txt`).
 
 ## Tests and verification
 
-- `blood test` — 26 tests: 19 unit tests (12 string + 7 image) + 7 `std.Tape`
+- `blood test` — 27 tests: 20 unit tests (12 string + 8 image) + 7 `std.Tape`
   property tests (bounds, identity, triangle inequality, argmax, descending).
 - `blood test --fuzz 500 -k 'fuzz:'` — deeper property search (VM, shrinking).
 - `blood check`, `blood lint` (0 findings), `blood build -o ./redfuzz`.

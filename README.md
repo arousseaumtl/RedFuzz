@@ -85,17 +85,23 @@ variant: downsample to 32×32 luminance, separable DCT-II, keep the top-left
 sharpening, and compression better than `dhash`, at the cost of a 32×32
 transform per image.
 
+**`image_auto`** runs all three (each image decoded once), returns an
+`ImageAuto { dhash, ahash, phash, score, method }` where `score` is the
+maximum and `method` the winner (`DHash` > `AHash` > `Phash` on ties).
+`image_auto_ratio` returns just the winning score. Use it when you don't know
+which hash suits the pair; use the single-hash functions when you do.
+
 ## Run
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"   # after: curl -fsSL https://blood-lang.org/install.sh | sh
-blood test                             # 26 tests, no socket, no deps
+blood test                             # 27 tests, no socket, no deps
 blood check && blood lint && blood build -o ./redfuzz
 ./redfuzz                              # demo
 sh bench/run_bench.sh                  # Blood + Python benchmarks -> bench/results.txt
 ```
 
-Verified on Blood `0.0.26` (Linux x86_64): `blood test` 26/26, `blood check`,
+Verified on Blood `0.0.26` (Linux x86_64): `blood test` 27/27, `blood check`,
 `blood lint` (0 findings), `blood build`, and `blood test --fuzz 500` (7 property
 tests × 500 cases, all passing).
 
@@ -145,7 +151,7 @@ Python layers per call).
 
 ## Testing
 
-26 tests: 19 unit tests (12 string + 7 image) + 7 `std.Tape` property tests.
+27 tests: 20 unit tests (12 string + 8 image) + 7 `std.Tape` property tests.
 
 **Exact scores** — pin fuzzywuzzy values (`hello`/`hallo` = 80,
 `kitten`/`sitting` = 62, `abcd`/`XXXbcdeEEE` partial = 75, token examples = 86,

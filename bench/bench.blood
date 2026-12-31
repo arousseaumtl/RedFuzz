@@ -1,0 +1,125 @@
+/// Benchmarks for `redfuzz`, run with `blood bench` (or `blood bench bench/bench.blood`).
+/// Corpora are generated with the same LCG as `bench/bench.py` (seed 42) so the Blood
+/// and Python numbers are measured on identical inputs.
+namespace redfuzz_bench
+
+@derive(Copy)
+priv struct Lcg {
+    state: u64,
+}
+
+priv fn lcg_next(mut g: Lcg) -> u64 {
+    g.state = g.state.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+    g.state >> 33u64
+}
+
+priv fn lcg_letter(mut g: Lcg) -> u8 {
+    97u8 + (lcg_next(mut g) % 26u64).to_u8()
+}
+
+priv fn lcg_string(mut g: Lcg, len: u64) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    for _ in 0..len {
+        b.push_byte(lcg_letter(mut g))
+    }
+    b.to_str() ?? ""
+}
+
+priv fn lcg_mutated(mut g: Lcg, orig: str) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i in 0..orig.len() {
+        if lcg_next(mut g) % 10u64 == 0u64 {
+            b.push_byte(lcg_letter(mut g))
+        } else {
+            b.push_byte(orig.byte(i))
+        }
+    }
+    b.to_str() ?? ""
+}
+
+priv fn medium_pair() -> (str, str) {
+    let g: Lcg = Lcg { state: 42u64 }
+    let a: str = lcg_string(mut g, 100u64)
+    let b: str = lcg_mutated(mut g, a)
+    (a, b)
+}
+
+priv fn partial_pair() -> (str, str) {
+    let g: Lcg = Lcg { state: 42u64 }
+    let hay: std.bytes.Bytes = std.bytes.Bytes.new()
+    for _ in 0..100u64 { hay.push_byte(lcg_letter(mut g)) }
+    let query: str = lcg_string(mut g, 10u64)
+    for i in 0..query.len() { hay.push_byte(query.byte(i)) }
+    for _ in 0..90u64 { hay.push_byte(lcg_letter(mut g)) }
+    (query, hay.to_str() ?? "")
+}
+
+priv fn extract_corpus() -> Vec<str> {
+    let g: Lcg = Lcg { state: 42u64 }
+    let out: Vec<str> = Vec.new()
+    for _ in 0..1000u64 {
+        out.push(lcg_string(mut g, 6u64 + lcg_next(mut g) % 7u64))
+    }
+    out
+}
+
+pub fn bench_ratio_short(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0u64
+    while b.step() {
+        acc = acc.wrapping_add(redfuzz.ratio("hello", "hallo"))
+    }
+    acc
+}
+
+pub fn bench_ratio_medium(mut b: std.perf.Bencher) -> u64 {
+    let (a, bstr) = medium_pair()
+    let acc: u64 = 0u64
+    while b.step() {
+        acc = acc.wrapping_add(redfuzz.ratio(a, bstr))
+    }
+    acc
+}
+
+pub fn bench_partial(mut b: std.perf.Bencher) -> u64 {
+    let (query, hay) = partial_pair()
+    let acc: u64 = 0u64
+    while b.step() {
+        acc = acc.wrapping_add(redfuzz.partial_ratio(query, hay))
+    }
+    acc
+}
+
+pub fn bench_token_set(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0u64
+    while b.step() {
+        acc = acc.wrapping_add(redfuzz.token_set_ratio("the quick brown fox jumps over the lazy dog", "quick brown fox the lazy dog jumps over"))
+    }
+    acc
+}
+
+pub fn bench_ratio_repeated(mut b: std.perf.Bencher) -> u64 {
+    let a: std.bytes.Bytes = std.bytes.Bytes.new()
+    for _ in 0..1000u64 { a.push_byte(97u8) }
+    let bb: std.bytes.Bytes = std.bytes.Bytes.new()
+    for _ in 0..999u64 { bb.push_byte(97u8) }
+    bb.push_byte(98u8)
+    let sa: str = a.to_str() ?? ""
+    let sb: str = bb.to_str() ?? ""
+    let acc: u64 = 0u64
+    while b.step() {
+        acc = acc.wrapping_add(redfuzz.ratio(sa, sb))
+    }
+    acc
+}
+
+pub fn bench_extract_1000(mut b: std.perf.Bencher) -> u64 {
+    let choices: Vec<str> = extract_corpus()
+    let acc: u64 = 0u64
+    while b.step() {
+        let hits: Vec<redfuzz.Scored> = redfuzz.extract("sarah", choices, 5u64, 0u64)
+        for h in hits {
+            acc = acc.wrapping_add(h.score)
+        }
+    }
+    acc
+}

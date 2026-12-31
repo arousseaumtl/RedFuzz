@@ -1,0 +1,18 @@
+namespace redfuzz
+
+/// Demo: score a few spellings of a name, then rank candidates like `process.extract`.
+pub fn main() -> u8 needs { std.sys.Host } {
+    std.sys.Stdio.write_out("levenshtein(kitten, sitting) = ${levenshtein("kitten", "sitting")}\n") ?? ()
+    std.sys.Stdio.write_out("ratio(hello, hallo) = ${ratio("hello", "hallo")}\n") ?? ()
+    std.sys.Stdio.write_out("partial_ratio(hello, hello world) = ${partial_ratio("hello", "hello world")}\n") ?? ()
+    std.sys.Stdio.write_out("token_sort_ratio(hello world, world hello) = ${token_sort_ratio("hello world", "world hello")}\n") ?? ()
+    std.sys.Stdio.write_out("token_set_ratio(hello world, world hello) = ${token_set_ratio("hello world", "world hello")}\n") ?? ()
+    let best: Option<Scored> = extract_one("nathan", ["nathaniel", "nathan", "nate"])
+    if best is .Some(h) { std.sys.Stdio.write_out("extract_one(nathan) = index ${h.index}, score ${h.score}\n") ?? () }
+    let choices: Vec<str> = ["nathaniel", "nathan", "nate", "sarah"]
+    let hits: Vec<Scored> = extract("nathan", choices, 2u64, 0u64)
+    for h in hits {
+        std.sys.Stdio.write_out("  ${choices[h.index]}: ${h.score}\n") ?? ()
+    }
+    0u8
+}

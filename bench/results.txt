@@ -1,0 +1,20 @@
+## Blood (blood bench bench/bench.blood, -O3)
+
+name                                median ns/iter  p95 ns/iter  peak RSS
+-------------------------------------------------------------------------
+redfuzz_bench.bench_extract_1000            477805       501301   2.4 MiB
+redfuzz_bench.bench_partial                  644.5        706.8   2.4 MiB
+redfuzz_bench.bench_ratio_medium            4436.6       4644.5   2.4 MiB
+redfuzz_bench.bench_ratio_repeated          5022.6       5303.4   2.4 MiB
+redfuzz_bench.bench_ratio_short              361.2        386.7   2.4 MiB
+redfuzz_bench.bench_token_set               4774.5       5087.1   2.4 MiB
+bench: 6 benchmarks (-O3)
+
+## Python (fuzzywuzzy, median of 3)
+
+ratio_short                1682 ns/op
+ratio_medium               2097 ns/op
+partial_10/200            10326 ns/op
+token_set                 15446 ns/op
+ratio_repeated             1783 ns/op
+extract_1000           23908155 ns/op

@@ -1,0 +1,5 @@
+Package {
+    name: "redfuzz"
+    version: "0.1.0"
+    entry: "redfuzz.main"
+}

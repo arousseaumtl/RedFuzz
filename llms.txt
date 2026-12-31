@@ -1,0 +1,103 @@
+# redfuzz — llms.txt
+
+## What this is
+
+`redfuzz` is a fuzzy string matching library for the Blood language
+(https://github.com/anomalyco/blood), shaped after Python's `fuzzywuzzy`.
+It provides plain functions returning integer scores in `0..=100`, no state,
+no capabilities, no FFI. Version 0.1.0, developed against Blood 0.0.26.
+Upstream home: `pkg/redfuzz/` in the Blood repo. Distinct from `pkg/fuzzy`,
+which is an fzf-style subsequence picker (`Matcher`, `rank_lines`); use
+`pkg/fuzzy` for interactive pickers, `redfuzz` for fuzzywuzzy-style scoring.
+
+## Install
+
+Add to `deps` in `package.blood` (or `workspace.blood`):
+
+    Dep { name: "redfuzz" },
+
+Then run `blood pkg lock`. No caps and no grants are needed. Alternatively
+run `blood pkg add redfuzz` and paste the printed lines into `package.blood`.
+
+## API (namespace `redfuzz`, all free functions, no `needs`)
+
+- `levenshtein(a: str, b: str) -> u64` — edit distance over Unicode scalar
+  values (insert/delete/substitute). Two-row DP. `levenshtein("kitten", "sitting") == 3`.
+- `ratio(a: str, b: str) -> u64` — whole-string similarity `0..=100`, difflib
+  `SequenceMatcher` semantics: `2 * matched / (len(a) + len(b))` over the
+  recursive longest-matching-block decomposition, rounded. Equal strings: 100.
+  Either empty: 0. `ratio("hello", "hallo") == 80`, `ratio("kitten", "sitting") == 62`.
+  ASYMMETRIC: `ratio("aaba", "baaa") == 75` but `ratio("baaa", "aaba") == 50`.
+  Do not assume `ratio(a, b) == ratio(b, a)`.
+- `partial_ratio(a: str, b: str) -> u64` — best `ratio` of the shorter string
+  against an equal-length window of the longer one, aligned on a matching block.
+  `partial_ratio("hello", "hello world") == 100`, `partial_ratio("abcd", "XXXbcdeEEE") == 75`.
+  Usually `>= ratio`, but not always (block alignment can miss the best window).
+  Empty string vs non-empty: 0.
+- `token_sort_ratio(a: str, b: str) -> u64` — sort whitespace tokens of each
+  string, join with single spaces, then `ratio`. Word order ignored; duplicates
+  kept; case preserved. `token_sort_ratio("hello world", "world hello") == 100`.
+- `token_set_ratio(a: str, b: str) -> u64` — max of `ratio` over three sorted,
+  de-duplicated set strings: intersection+remainder-a, intersection+remainder-b,
+  intersection alone. Word order and duplicates ignored; case preserved.
+  `token_set_ratio("fuzzywuzzy was a bear", "fuzzy was a bear") == 86`.
+- `tokenize(s: str) -> Vec<str>` — split on space/tab/newline/CR/VT/FF;
+  runs of whitespace produce no empty tokens.
+- `extract(query: str, choices: [str], limit: u64, score_cutoff: u64) -> Vec<Scored>`
+  — rank choices by `ratio`, best first, ties keep input order.
+  `limit: 0` returns all; `score_cutoff` filters below it.
+  `Scored` is `@derive(Copy) struct { pub index: u64, pub score: u64 }`
+  where `index` is the position in `choices`.
+- `extract_one(query: str, choices: [str]) -> Option<Scored>` — single best
+  `ratio` match; `.None` when `choices` is empty.
+- `extract_scored(query, choices, limit, score_cutoff, scorer: |str, str| -> u64)`
+  and `extract_one_scored(query, choices, scorer)` — same ranking with a custom
+  scorer, e.g. `{ a, b => redfuzz.token_set_ratio(a, b) }` (closure syntax uses
+  braces, not pipes).
+
+## Usage examples
+
+    let s: u64 = redfuzz.ratio("hello", "hallo")          // 80
+    let d: u64 = redfuzz.levenshtein("kitten", "sitting") // 3
+
+    let choices: Vec<str> = ["nathaniel", "nathan", "nate", "sarah"]
+    let hits: Vec<redfuzz.Scored> = redfuzz.extract("nathan", choices, 2u64, 0u64)
+    for h in hits {
+        std.sys.Stdio.write_out("${choices[h.index]}: ${h.score}\n") ?? ()
+    }
+    let best: Option<redfuzz.Scored> = redfuzz.extract_one("nathan", choices)
+
+## Rules / pitfalls
+
+- Scores are `u64` in `0..=100`, never floats.
+- All functions are pure and declare no `needs`; safe inside any `service`,
+  `layer`, or handler. No `provide` block is required.
+- Comparisons use Unicode scalar values, not bytes, except the internal ASCII
+  fast path (byte-for-byte equivalent for ASCII input).
+- Token scorers are case-sensitive. Lowercase first if you need case-insensitive
+  token matching.
+- Not provided: `fuzz.WRatio`, `fuzz.QRatio`, `process.dedupe`,
+  `fuzz.partial_token_sort_ratio`, `fuzz.partial_token_set_ratio`.
+
+## Performance (Linux x86_64, Blood 0.0.26, -O3; identical LCG corpora, seed 42)
+
+- `ratio` short (5 chars): 361 ns (fuzzywuzzy: 1,682 ns)
+- `ratio` medium (100 chars, 10% mutated): 4,437 ns (fuzzywuzzy: 2,097 ns)
+- `ratio` repeated (`a`×1000 vs `a`×999+`b`): 5,023 ns (fuzzywuzzy: 1,783 ns)
+- `partial_ratio` 10-in-200: 645 ns (fuzzywuzzy: 10,326 ns)
+- `token_set_ratio` 9-token sentences: 4,775 ns (fuzzywuzzy: 15,446 ns)
+- `extract` over 1,000 choices: 478 µs (fuzzywuzzy: 23,908 µs)
+
+Autojunk (popular chars dropped from the index when `len(b) >= 200`, best
+match extended over them) keeps repeated-character inputs linear. A `j2len`
+DP variant was implemented and measured (6.7 µs medium) but forward extension
+(4.4 µs) stays.
+
+Reproduce with `sh bench/run_bench.sh` (writes `bench/results.txt`).
+
+## Tests and verification
+
+- `blood test` — 19 tests: 12 exact-score/edge/Unicode unit tests + 7 `std.Tape`
+  property tests (bounds, identity, triangle inequality, argmax, descending).
+- `blood test --fuzz 500 -k 'fuzz:'` — deeper property search (VM, shrinking).
+- `blood check`, `blood lint` (0 findings), `blood build -o ./redfuzz`.
